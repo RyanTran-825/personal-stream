@@ -6,6 +6,8 @@ class Video {
   final Uri hlsUrl;
   final Uri thumbUrl;
   final DateTime? addedAt;
+  final String? series;
+  final int? episode;
 
   const Video({
     required this.id,
@@ -15,6 +17,8 @@ class Video {
     required this.hlsUrl,
     required this.thumbUrl,
     this.addedAt,
+    this.series,
+    this.episode,
   });
 
   /// Đường dẫn trong catalog là tương đối, ghép với URL của chính catalog.json.
@@ -26,7 +30,12 @@ class Video {
         hlsUrl: base.resolve(j['hls'] as String),
         thumbUrl: base.resolve(j['thumb'] as String),
         addedAt: DateTime.tryParse(j['added_at'] as String? ?? ''),
+        series: j['series'] as String?,
+        episode: (j['episode'] as num?)?.toInt(),
       );
+
+  /// Tên đầy đủ khi đứng một mình (tìm kiếm, xem tiếp): "Series · Tập 3"
+  String get fullTitle => series == null ? title : '$series · $title';
 
   String get bestQuality => qualities.isEmpty ? '' : qualities.last;
 }

@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/video.dart';
+import 'auth.dart';
 
 class CatalogService {
   final Uri url;
@@ -16,12 +17,20 @@ class CatalogService {
     final prefs = await SharedPreferences.getInstance();
     try {
       final res = await http
-          .get(url.replace(queryParameters: {'t': '${DateTime.now().millisecondsSinceEpoch ~/ 60000}'}))
+          .get(
+            url.replace(queryParameters: {
+              't': '${DateTime.now().millisecondsSinceEpoch ~/ 60000}'
+            }),
+            headers: Auth.headers,
+          )
           .timeout(const Duration(seconds: 15));
+      if (res.statusCode == 401) throw UnauthorizedException();
       if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
       final body = utf8.decode(res.bodyBytes);
       await prefs.setString(_cacheKey, body);
       return _parse(body);
+    } on UnauthorizedException {
+      rethrow;
     } catch (e) {
       final cached = prefs.getString(_cacheKey);
       if (cached != null) return _parse(cached);

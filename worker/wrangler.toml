@@ -1,0 +1,13 @@
+# Cloudflare Worker: cổng vào riêng tư cho bucket R2.
+# Chỉ ai có mã truy cập mới xem được. Bucket R2 để CHẾ ĐỘ RIÊNG TƯ (tắt public access).
+name = "personal-stream"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "personal-stream"
+
+# Mã truy cập KHÔNG ghi ở đây. Đặt bằng lệnh:
+#   npx wrangler secret put ACCESS_TOKENS
+# Giá trị: các mã cách nhau bằng dấu phẩy, mỗi người nhà một mã, vd: phuong-8f3k2,me-x91ka

@@ -62,7 +62,10 @@ def probe(path: Path) -> dict:
     if rotation in (90, 270):
         width, height = height, width
     duration = float(data["format"].get("duration", 0) or 0)
-    return {"width": width, "height": height, "has_audio": has_audio, "duration": duration}
+    audio = next((s for s in data["streams"] if s["codec_type"] == "audio"), None)
+    return {"width": width, "height": height, "has_audio": has_audio, "duration": duration,
+            "vcodec": video.get("codec_name", ""),
+            "acodec": audio.get("codec_name", "") if audio else ""}
 
 
 def pick_ladder(src_height: int):
@@ -72,13 +75,83 @@ def pick_ladder(src_height: int):
     return rungs
 
 
-def encode(src: Path, out_root: Path, best: bool, title: str | None) -> Path:
+def fix_playlists(out_dir: Path):
+    """Trên Windows ffmpeg có thể ghi 'v0\\index.m3u8'; URL chỉ chấp nhận '/'."""
+    for m3u8 in out_dir.rglob("*.m3u8"):
+        text = m3u8.read_text(encoding="utf-8")
+        if "\\" in text:
+            m3u8.write_text(text.replace("\\", "/"), encoding="utf-8")
+
+
+COPYABLE_VIDEO = {"h264", "hevc"}
+
+
+def _hls_common(out_dir: Path) -> list[str]:
+    return [
+        "-f", "hls",
+        "-hls_time", str(SEGMENT_SECONDS),
+        "-hls_playlist_type", "vod",
+        "-hls_flags", "independent_segments",
+        "-hls_segment_type", "mpegts",
+        "-hls_segment_filename", (out_dir / "v%v" / "seg_%04d.ts").as_posix(),
+        "-master_pl_name", "master.m3u8",
+    ]
+
+
+def _thumb(src: Path, out_dir: Path, duration: float):
+    t = min(max(duration * 0.1, 1), 60)
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", f"{t:.2f}", "-i", str(src), "-frames:v", "1",
+                    "-vf", "scale=640:-2", "-q:v", "3", str(out_dir / "thumb.jpg")],
+                   check=True)
+
+
+def _remux(src: Path, out_dir: Path, info: dict, slug: str, title: str | None,
+           extra_meta: dict | None) -> Path:
+    """Giữ nguyên hình ảnh gốc, chỉ cắt thành các đoạn HLS. Audio lạ thì đổi sang AAC."""
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-y",
+           "-i", str(src), "-map", "0:v:0", "-c:v", "copy"]
+    if info["has_audio"]:
+        cmd += ["-map", "0:a:0"]
+        cmd += ["-c:a", "copy"] if info["acodec"] in ("aac", "mp3") else \
+               ["-c:a", "aac", "-b:a", "160k", "-ac", "2"]
+    cmd += _hls_common(out_dir)
+    cmd += ["-var_stream_map", "v:0,a:0" if info["has_audio"] else "v:0",
+            (out_dir / "v%v" / "index.m3u8").as_posix()]
+    print(f"\n==> {src.name}: {info['width']}x{info['height']} {info['vcodec']}, giữ nguyên chất lượng gốc")
+    subprocess.run(cmd, check=True)
+    fix_playlists(out_dir)
+    _thumb(src, out_dir, info["duration"])
+    meta = {
+        "id": slug,
+        "title": title or src.stem,
+        "duration": round(info["duration"]),
+        "width": info["width"],
+        "height": info["height"],
+        "qualities": [f"{info['height']}p"],
+        **(extra_meta or {}),
+    }
+    (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2),
+                                       encoding="utf-8")
+    print(f"    xong -> {out_dir}")
+    return out_dir
+
+
+def encode(src: Path, out_root: Path, best: bool = False, title: str | None = None,
+           slug: str | None = None, mode: str = "abr", extra_meta: dict | None = None) -> Path:
+    """mode: "abr"  = encode lại nhiều mức chất lượng (chậm, mượt trên mạng yếu)
+             "copy" = giữ nguyên chất lượng gốc, chỉ cắt thành HLS (vài giây/video)
+             "auto" = copy nếu video đã là H.264/H.265, ngược lại abr"""
     info = probe(src)
-    slug = slugify(src.stem)
+    slug = slug or slugify(src.stem)
     out_dir = out_root / slug
     if out_dir.exists():
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True)
+    if mode == "auto":
+        mode = "copy" if info["vcodec"] in COPYABLE_VIDEO else "abr"
+    if mode == "copy":
+        return _remux(src, out_dir, info, slug, title, extra_meta)
 
     rungs = pick_ladder(info["height"])
     n = len(rungs)
@@ -107,15 +180,16 @@ def encode(src: Path, out_root: Path, best: bool, title: str | None) -> Path:
         "-hls_playlist_type", "vod",
         "-hls_flags", "independent_segments",
         "-hls_segment_type", "mpegts",
-        "-hls_segment_filename", str(out_dir / "v%v" / "seg_%04d.ts"),
+        "-hls_segment_filename", (out_dir / "v%v" / "seg_%04d.ts").as_posix(),
         "-master_pl_name", "master.m3u8",
         "-var_stream_map",
         " ".join(f"v:{i},a:{i}" if info["has_audio"] else f"v:{i}" for i in range(n)),
-        str(out_dir / "v%v" / "index.m3u8"),
+        (out_dir / "v%v" / "index.m3u8").as_posix(),
     ]
     print(f"\n==> {src.name}: {info['width']}x{info['height']}, "
           f"{len(rungs)} mức ({', '.join(str(r[0]) + 'p' for r in rungs)}), preset={preset}")
     subprocess.run(cmd, check=True)
+    fix_playlists(out_dir)
 
     # Ảnh bìa ở giây thứ 10% (tối đa 60s)
     t = min(max(info["duration"] * 0.1, 1), 60)
@@ -131,6 +205,7 @@ def encode(src: Path, out_root: Path, best: bool, title: str | None) -> Path:
         "width": info["width"],
         "height": info["height"],
         "qualities": [f"{r[0]}p" for r in rungs],
+        **(extra_meta or {}),
     }
     (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2),
                                        encoding="utf-8")
@@ -144,6 +219,8 @@ def main():
     ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parent.parent / "out")
     ap.add_argument("--best", action="store_true", help="preset slow: chậm 2-3 lần, chất lượng tốt hơn")
     ap.add_argument("--title", help="tiêu đề hiển thị (chỉ dùng khi encode 1 video)")
+    ap.add_argument("--mode", choices=["abr", "copy", "auto"], default="abr",
+                    help="abr: nhiều mức chất lượng | copy: giữ nguyên gốc, cực nhanh | auto")
     args = ap.parse_args()
 
     if shutil.which("ffmpeg") is None:
@@ -153,7 +230,8 @@ def main():
         if not src.is_file():
             print(f"Bỏ qua (không thấy file): {src}")
             continue
-        encode(src, args.out, args.best, args.title if len(args.inputs) == 1 else None)
+        encode(src, args.out, args.best, args.title if len(args.inputs) == 1 else None,
+               mode=args.mode)
 
 
 if __name__ == "__main__":

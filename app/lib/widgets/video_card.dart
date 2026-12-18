@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../models/video.dart';
+import '../services/auth.dart';
 
 /// Thẻ video. Có trạng thái "đang được chọn" rõ ràng để dùng remote TV (D-pad).
 class VideoCard extends StatefulWidget {
   final Video video;
   final Duration? progress;
   final bool autofocus;
+  final bool showSeries;
   final VoidCallback onTap;
 
   const VideoCard({
@@ -15,6 +17,7 @@ class VideoCard extends StatefulWidget {
     required this.onTap,
     this.progress,
     this.autofocus = false,
+    this.showSeries = false,
   });
 
   @override
@@ -60,6 +63,7 @@ class _VideoCardState extends State<VideoCard> {
                 child: Stack(fit: StackFit.expand, children: [
                   Image.network(
                     v.thumbUrl.toString(),
+                    headers: Auth.headers,
                     fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) => Container(
                       color: scheme.surfaceContainerHighest,
@@ -85,7 +89,7 @@ class _VideoCardState extends State<VideoCard> {
             ),
             const SizedBox(height: 8),
             Text(
-              v.title,
+              widget.showSeries ? v.fullTitle : v.title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(

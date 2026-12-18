@@ -79,7 +79,7 @@ def get_catalog(s3, bucket) -> dict:
 
 def put_catalog(s3, bucket, catalog: dict):
     catalog["updated_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    catalog["videos"].sort(key=lambda v: v.get("added_at", ""), reverse=True)
+    catalog["videos"].sort(key=lambda v: (v.get("series", ""), v.get("episode", 0), v.get("title", "")))
     s3.put_object(
         Bucket=bucket, Key=CATALOG_KEY,
         Body=json.dumps(catalog, ensure_ascii=False, indent=2).encode("utf-8"),
@@ -116,6 +116,28 @@ def delete_prefix(s3, bucket, prefix: str):
             s3.delete_objects(Bucket=bucket, Delete={"Objects": objs})
 
 
+def publish_dir(s3, bucket, d: Path, catalog: dict, force: bool = False) -> bool:
+    """Đẩy một thư mục video đã encode (có meta.json) và cập nhật catalog ngay."""
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    slug = meta["id"]
+    by_id = {v["id"]: v for v in catalog["videos"]}
+    if slug in by_id and not force:
+        print(f"Bỏ qua {slug} (đã có, dùng --force để đẩy lại)")
+        return False
+    print(f"==> Đẩy {slug}")
+    upload_dir(s3, bucket, d, slug)
+    by_id[slug] = {
+        **meta,
+        "hls": f"{PREFIX}/{slug}/master.m3u8",
+        "thumb": f"{PREFIX}/{slug}/thumb.jpg",
+        "added_at": by_id.get(slug, {}).get("added_at")
+        or datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    catalog["videos"] = list(by_id.values())
+    put_catalog(s3, bucket, catalog)  # cập nhật sau mỗi video, lỡ dừng giữa chừng vẫn giữ được
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("slugs", nargs="*", help="chỉ đẩy các video này (mặc định: tất cả trong out/)")
@@ -150,23 +172,7 @@ def main():
         sys.exit("Không có video nào trong out/. Chạy encode_hls.py trước.")
 
     for d in dirs:
-        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
-        slug = meta["id"]
-        if slug in by_id and not args.force:
-            print(f"Bỏ qua {slug} (đã có, dùng --force để đẩy lại)")
-            continue
-        print(f"==> Đẩy {slug}")
-        upload_dir(s3, bucket, d, slug)
-        entry = {
-            **meta,
-            "hls": f"{PREFIX}/{slug}/master.m3u8",
-            "thumb": f"{PREFIX}/{slug}/thumb.jpg",
-            "added_at": by_id.get(slug, {}).get("added_at")
-            or datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        }
-        by_id[slug] = entry
-        catalog["videos"] = list(by_id.values())
-        put_catalog(s3, bucket, catalog)  # cập nhật sau mỗi video, lỡ dừng giữa chừng vẫn giữ được
+        publish_dir(s3, bucket, d, catalog, force=args.force)
 
     base = os.environ.get("PUBLIC_BASE_URL", "<PUBLIC_BASE_URL>").rstrip("/")
     print(f"\nXong. Catalog: {base}/{CATALOG_KEY}")

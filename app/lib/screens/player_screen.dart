@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart' as mkv;
 
 import '../models/video.dart';
+import '../services/auth.dart';
 import '../services/catalog_service.dart';
 
 class PlayerScreen extends StatefulWidget {
@@ -38,7 +39,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _start() async {
     final resume = await ProgressStore.get(widget.video.id);
-    await _player.open(Media(widget.video.hlsUrl.toString()), play: false);
+    await _player.open(Media(widget.video.hlsUrl.toString(), httpHeaders: Auth.headers), play: false);
     if (resume > Duration.zero) {
       // chờ biết thời lượng rồi mới tua tới chỗ xem dở
       await _player.stream.duration.firstWhere((d) => d > Duration.zero);
@@ -124,7 +125,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 onPressed: () => Navigator.of(context).pop(),
               ),
               Expanded(
-                child: Text(widget.video.title,
+                child: Text(widget.video.fullTitle,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: Colors.white, fontSize: 16)),
               ),

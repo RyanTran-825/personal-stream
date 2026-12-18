@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'screens/home_screen.dart';
+import 'services/auth.dart';
 
 /// URL tới catalog.json trên R2. Truyền lúc build:
 ///   flutter run --dart-define=CATALOG_URL=https://pub-xxxx.r2.dev/catalog.json
@@ -11,9 +12,10 @@ const catalogUrl = String.fromEnvironment(
   defaultValue: 'https://pub-xxxxxxxx.r2.dev/catalog.json',
 );
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
+  await Auth.load();
   runApp(const PersonalStreamApp());
 }
 

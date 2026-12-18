@@ -27,3 +27,11 @@ app/android/key.properties
 *.jks
 .idea/
 .vscode/
+
+# Telegram
+*.session
+manifest.json
+
+# Cloudflare Worker
+worker/node_modules/
+worker/.wrangler/
